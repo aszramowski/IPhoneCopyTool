@@ -153,9 +153,10 @@ public sealed class WpdDevice : IDisposable
     /// po odblokowaniu i zaakceptowaniu "Ufaj temu komputerowi", czasem z opóźnieniem.
     /// </summary>
     /// <remarks>
-    /// Zablokowany iPhone potrafi pokazać magazyn, ale odrzucić odczyt jego zawartości kodem MTP
-    /// "Invalid StorageID" (0x80042008). Dlatego magazyn uznajemy za gotowy dopiero wtedy, gdy
-    /// udało się wyliczyć jego zawartość.
+    /// iPhone wystawia pod DEVICE kilka magazynów (np. s10002, s10003, s10004), z których tylko jeden
+    /// – Internal Storage – jest dostępny. Pozostałe odrzucają odczyt właściwości kodem MTP
+    /// "Invalid StorageID" (0x80042008), dlatego są pomijane, tak jak robi to Eksplorator Windows.
+    /// Magazyn uznajemy za gotowy dopiero wtedy, gdy udało się wyliczyć jego zawartość.
     /// </remarks>
     /// <returns>Magazyn albo null, jeśli nie pojawił się w zadanym czasie.</returns>
     public WpdObject? WaitForStorage(TimeSpan timeout, TimeSpan pollInterval, Action<string>? log, CancellationToken cancellationToken)
@@ -167,7 +168,7 @@ public sealed class WpdDevice : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                var storages = GetChildren(WpdConstants.DeviceObjectId).Where(o => o.IsStorage).ToList();
+                var storages = GetAvailableStorages();
                 if (storages.Count > 0)
                 {
                     var storage = storages.FirstOrDefault(s => s.Name.Equals("Internal Storage", StringComparison.OrdinalIgnoreCase))
@@ -189,6 +190,28 @@ public sealed class WpdDevice : IDisposable
             log?.Invoke("Magazyn jeszcze niedostępny – odblokuj iPhone'a i potwierdź „Ufaj temu komputerowi”...");
             cancellationToken.WaitHandle.WaitOne(pollInterval);
         }
+    }
+
+    private List<WpdObject> GetAvailableStorages()
+    {
+        var storages = new List<WpdObject>();
+        foreach (var id in EnumerateChildIds(WpdConstants.DeviceObjectId))
+        {
+            try
+            {
+                var candidate = GetObject(id);
+                if (candidate.IsStorage)
+                {
+                    storages.Add(candidate);
+                }
+            }
+            catch (COMException ex) when (ex.HResult == WpdConstants.HResultInvalidStorageId)
+            {
+                // Magazyn wystawiony przez urządzenie, ale niedostępny – pomijamy.
+            }
+        }
+
+        return storages;
     }
 
     /// <summary>
