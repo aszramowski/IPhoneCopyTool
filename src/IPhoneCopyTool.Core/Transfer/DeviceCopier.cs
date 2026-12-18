@@ -4,9 +4,15 @@ using IPhoneCopyTool.Core.Wpd;
 namespace IPhoneCopyTool.Core.Transfer;
 
 /// <summary>
-/// Kopiuje całą zawartość magazynu do folderu docelowego: najpierw buduje kolejkę wszystkich plików,
-/// potem kopiuje je po kolei, jeden naraz, każdy z weryfikacją <see cref="VerifiedFileReader"/>.
+/// Kopiuje całą zawartość magazynu do folderu docelowego folder po folderze: odczytuje listę
+/// folderów najwyższego poziomu, a potem dla każdego z nich odczytuje listę plików i od razu je
+/// kopiuje, jeden naraz, każdy z weryfikacją <see cref="VerifiedFileReader"/>.
 /// </summary>
+/// <remarks>
+/// Nie skanujemy całego urządzenia z góry: iPhone odpowiada na zapytanie o właściwości każdego
+/// pliku osobno i powoli, więc pełny skan kilkunastu tysięcy plików trwa wiele minut i byłby
+/// powtarzany przy każdym wznowieniu.
+/// </remarks>
 /// <remarks>
 /// Reguła pomijania: plik docelowy, który istnieje i ma niezerowy rozmiar, jest pomijany i nigdy
 /// nadpisywany. Jeśli jego rozmiar różni się od źródła, trafia do raportu jako rozbieżność.
@@ -26,60 +32,73 @@ public sealed class DeviceCopier
         using var log = new CopyLog(root, DateTime.Now);
         var counts = new Dictionary<CopyItemOutcome, int>();
         long bytesCopied = 0;
-        var processed = 0;
-        var total = 0;
+        var foldersTotal = 0;
+        var foldersCompleted = 0;
         string? stopReason = null;
 
         try
         {
-            var queue = WpdTreeSearch.GetAllFiles(device, storage, observer.FolderScanned, cancellationToken)
-                .Select(f => new CopyQueueItem(f.File, f.Path))
-                .ToList();
-            total = queue.Count;
-            var totalBytes = queue.Aggregate(0UL, (sum, i) => sum + (i.File.Size ?? 0));
-            observer.QueueBuilt(total, totalBytes);
-            log.Line($"Kolejka: {total} plików, {totalBytes:N0} B");
+            var units = GetFolderUnits(device, storage, cancellationToken);
+            foldersTotal = units.Count;
+            observer.FoldersFound(foldersTotal);
+            log.Line($"Folderów: {foldersTotal}");
 
-            for (var index = 0; index < queue.Count; index++)
+            for (var folderIndex = 0; folderIndex < units.Count && stopReason is null; folderIndex++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var item = queue[index];
-                var finalPath = ToLocalPath(root, item.RelativePath);
+                var unit = units[folderIndex];
+                observer.FolderStarted(folderIndex, foldersTotal, unit.Name);
 
-                var existing = CheckExisting(finalPath, item.File.Size);
-                CopyItemResult result;
-                if (existing is not null)
+                var items = unit.ListFiles();
+                var folderBytes = items.Aggregate(0UL, (sum, i) => sum + (i.File.Size ?? 0));
+                observer.FolderListed(items.Count, folderBytes);
+                log.Line($"Folder {folderIndex + 1}/{foldersTotal} {unit.Name}: {items.Count} plików, {folderBytes:N0} B");
+
+                for (var index = 0; index < items.Count; index++)
                 {
-                    result = new CopyItemResult(item, existing.Value.Outcome, 0, existing.Value.Detail);
-                }
-                else
-                {
-                    observer.FileStarted(index, total, item);
-                    result = CopyWithRetries(device, storage, item, finalPath, tempDirectory, options, observer, log,
-                        cancellationToken, out var lostConnection);
-                    if (result.Outcome == CopyItemOutcome.Copied)
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var item = items[index];
+                    var finalPath = ToLocalPath(root, item.RelativePath);
+
+                    var existing = CheckExisting(finalPath, item.File.Size);
+                    CopyItemResult result;
+                    if (existing is not null)
                     {
-                        bytesCopied += (long)(item.File.Size ?? 0);
+                        result = new CopyItemResult(item, existing.Value.Outcome, 0, existing.Value.Detail);
+                    }
+                    else
+                    {
+                        observer.FileStarted(index, items.Count, item);
+                        result = CopyWithRetries(device, storage, item, finalPath, tempDirectory, options, observer, log,
+                            cancellationToken, out var lostConnection);
+                        if (result.Outcome == CopyItemOutcome.Copied)
+                        {
+                            bytesCopied += (long)(item.File.Size ?? 0);
+                        }
+
+                        if (lostConnection)
+                        {
+                            stopReason = "Utracono połączenie z iPhone'em.";
+                        }
                     }
 
-                    if (lostConnection)
+                    counts[result.Outcome] = counts.GetValueOrDefault(result.Outcome) + 1;
+                    if (result.Outcome is CopyItemOutcome.Failed or CopyItemOutcome.SkippedSizeMismatch)
                     {
-                        stopReason = "Utracono połączenie z iPhone'em.";
+                        log.Line($"{Label(result.Outcome)}  {item.RelativePath}: {result.Detail}");
+                    }
+
+                    observer.FileFinished(index, items.Count, result);
+
+                    if (stopReason is not null)
+                    {
+                        break;
                     }
                 }
 
-                counts[result.Outcome] = counts.GetValueOrDefault(result.Outcome) + 1;
-                processed++;
-                if (result.Outcome is CopyItemOutcome.Failed or CopyItemOutcome.SkippedSizeMismatch)
+                if (stopReason is null)
                 {
-                    log.Line($"{Label(result.Outcome)}  {item.RelativePath}: {result.Detail}");
-                }
-
-                observer.FileFinished(index, total, result);
-
-                if (stopReason is not null)
-                {
-                    break;
+                    foldersCompleted++;
                 }
             }
         }
@@ -89,12 +108,12 @@ public sealed class DeviceCopier
         }
 
         var summary = new CopySummary(
-            total,
+            foldersTotal,
+            foldersCompleted,
             counts.GetValueOrDefault(CopyItemOutcome.Copied),
             counts.GetValueOrDefault(CopyItemOutcome.Skipped),
             counts.GetValueOrDefault(CopyItemOutcome.SkippedSizeMismatch),
             counts.GetValueOrDefault(CopyItemOutcome.Failed),
-            total - processed,
             bytesCopied,
             stopwatch.Elapsed,
             stopReason,
@@ -134,6 +153,38 @@ public sealed class DeviceCopier
             .Select(p => p.Length == 0 ? "_" : p);
         return Path.Combine([root, .. parts]);
     }
+
+    /// <summary>
+    /// Jednostki pracy: pliki leżące bezpośrednio w magazynie (jeśli są) oraz każdy folder najwyższego
+    /// poziomu razem z podfolderami. Listy plików są odczytywane dopiero przy rozpoczęciu jednostki.
+    /// </summary>
+    private static List<FolderUnit> GetFolderUnits(WpdDevice device, WpdObject storage, CancellationToken cancellationToken)
+    {
+        var children = device.GetChildren(storage.ObjectId);
+        var units = new List<FolderUnit>();
+
+        var rootFiles = children
+            .Where(c => !c.IsContainer)
+            .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(c => new CopyQueueItem(c, c.Name))
+            .ToList();
+        if (rootFiles.Count > 0)
+        {
+            units.Add(new FolderUnit("(katalog główny)", () => rootFiles));
+        }
+
+        foreach (var folder in children.Where(c => c.IsContainer).OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            units.Add(new FolderUnit(folder.Name, () => WpdTreeSearch
+                .GetAllFiles(device, folder, null, cancellationToken)
+                .Select(f => new CopyQueueItem(f.File, folder.Name + "/" + f.Path))
+                .ToList()));
+        }
+
+        return units;
+    }
+
+    private sealed record FolderUnit(string Name, Func<List<CopyQueueItem>> ListFiles);
 
     private CopyItemResult CopyWithRetries(WpdDevice device, WpdObject storage, CopyQueueItem item, string finalPath,
         string tempDirectory, CopyOptions options, ICopyObserver observer, CopyLog log,

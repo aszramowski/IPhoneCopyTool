@@ -12,24 +12,27 @@ internal sealed class ConsoleCopyObserver : ICopyObserver
     private readonly Stopwatch _sinceLastPrint = Stopwatch.StartNew();
     private ulong? _currentSize;
     private bool _progressLineOpen;
-    private int _skipped;
+    private int _skippedInFolder;
+    private string _folderLabel = string.Empty;
 
-    public void FolderScanned(string path, int filesSoFar)
+    public void FoldersFound(int folderCount)
     {
-        if (_sinceLastPrint.ElapsedMilliseconds < 300)
-        {
-            return;
-        }
-
-        _sinceLastPrint.Restart();
-        Console.Write($"\rSkanowanie: {filesSoFar:N0} plików, folder {Truncate(path, 40),-40}");
+        Console.WriteLine($"Folderów do przetworzenia: {folderCount}");
     }
 
-    public void QueueBuilt(int fileCount, ulong totalBytes)
+    public void FolderStarted(int folderIndex, int folderCount, string folderName)
     {
+        CloseProgressLine();
+        _folderLabel = $"{folderIndex + 1}/{folderCount}";
+        _skippedInFolder = 0;
         Console.WriteLine();
-        Console.WriteLine($"W kolejce: {fileCount:N0} plików, {totalBytes / 1024.0 / 1024 / 1024:0.00} GB");
-        Console.WriteLine();
+        Console.Write($"Folder {_folderLabel}: {folderName} – odczyt listy plików...");
+    }
+
+    public void FolderListed(int fileCount, ulong totalBytes)
+    {
+        Console.WriteLine($" {fileCount:N0} plików, {totalBytes / 1024.0 / 1024:0.0} MB");
+        _sinceLastPrint.Restart();
     }
 
     public void FileStarted(int index, int total, CopyQueueItem item)
@@ -59,43 +62,48 @@ internal sealed class ConsoleCopyObserver : ICopyObserver
 
     public void FileFinished(int index, int total, CopyItemResult result)
     {
+        var position = $"[{_folderLabel}] [{index + 1}/{total}]";
+        if (result.Outcome == CopyItemOutcome.Skipped)
+        {
+            // Jedna nadpisywana linia zamiast linii na każdy pominięty plik.
+            _skippedInFolder++;
+            if (index + 1 == total || _sinceLastPrint.ElapsedMilliseconds >= 500)
+            {
+                _sinceLastPrint.Restart();
+                Console.Write($"\r{position} pominięto istniejących: {_skippedInFolder:N0}   ");
+                _progressLineOpen = true;
+            }
+
+            return;
+        }
+
         CloseProgressLine();
-        var position = $"[{index + 1}/{total}]";
         switch (result.Outcome)
         {
             case CopyItemOutcome.Copied:
                 Console.WriteLine($"{position} OK      {result.Item.RelativePath}  ({result.Item.File.Size:N0} B)");
                 break;
-            case CopyItemOutcome.Skipped:
-                _skipped++;
-                if (_sinceLastPrint.ElapsedMilliseconds >= 500)
-                {
-                    _sinceLastPrint.Restart();
-                    Console.Write($"\r{position} pomijanie istniejących... (pominięto {_skipped:N0})   ");
-                    _progressLineOpen = true;
-                }
-
-                break;
             case CopyItemOutcome.SkippedSizeMismatch:
-                _skipped++;
                 Console.WriteLine($"{position} POMINIĘTO, INNY ROZMIAR  {result.Item.RelativePath}: {result.Detail}");
                 break;
             default:
                 Console.WriteLine($"{position} BŁĄD    {result.Item.RelativePath}: {result.Detail}");
                 break;
         }
+
+        _sinceLastPrint.Restart();
     }
 
     public static void PrintSummary(CopySummary s)
     {
         Console.WriteLine();
+        Console.WriteLine();
         Console.WriteLine($"Czas:                        {s.Duration:hh\\:mm\\:ss}");
-        Console.WriteLine($"Plików w kolejce:            {s.Total:N0}");
+        Console.WriteLine($"Folderów ukończonych:        {s.FoldersCompleted}/{s.FoldersTotal}");
         Console.WriteLine($"Skopiowanych:                {s.Copied:N0} ({s.BytesCopied / 1024.0 / 1024:0.0} MB)");
         Console.WriteLine($"Pominiętych (istniały):      {s.Skipped:N0}");
         Console.WriteLine($"Pominiętych, inny rozmiar:   {s.SkippedSizeMismatch:N0}");
         Console.WriteLine($"Błędów:                      {s.Failed:N0}");
-        Console.WriteLine($"Nieprzetworzonych:           {s.NotProcessed:N0}");
         if (s.StopReason is not null)
         {
             Console.WriteLine($"PRZERWANO: {s.StopReason}");
@@ -112,6 +120,4 @@ internal sealed class ConsoleCopyObserver : ICopyObserver
             _progressLineOpen = false;
         }
     }
-
-    private static string Truncate(string text, int max) => text.Length <= max ? text : "..." + text[^(max - 3)..];
 }

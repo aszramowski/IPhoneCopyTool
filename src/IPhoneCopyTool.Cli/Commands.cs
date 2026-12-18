@@ -25,7 +25,7 @@ internal static class Commands
                   Z argumentem (np. 202602__): pliki w tym folderze z rozmiarami.
 
               IPhoneCopyTool.Cli copy-all --out <folder>
-                  Kopiuje całe Internal Storage z zachowaniem struktury folderów, plik po pliku,
+                  Kopiuje całe Internal Storage folder po folderze, z zachowaniem struktury, plik po pliku,
                   z weryfikacją rozmiaru i SHA-256 (do 3 prób na plik).
                   Pliki istniejące o niezerowym rozmiarze są pomijane, puste (0 B) kopiowane ponownie.
                   W folderze docelowym: manifest.txt i raport_RRRRMMDD_GGMMSS.txt.

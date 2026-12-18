@@ -41,14 +41,16 @@ public enum CopyItemOutcome
 /// <param name="Detail">Opis błędu albo rozbieżności; null dla <see cref="CopyItemOutcome.Copied"/> i <see cref="CopyItemOutcome.Skipped"/>.</param>
 public sealed record CopyItemResult(CopyQueueItem Item, CopyItemOutcome Outcome, int Attempts, string? Detail);
 
-/// <param name="StopReason">Powód przerwania kolejki; null, gdy przeszła w całości.</param>
+/// <param name="FoldersTotal">Liczba folderów najwyższego poziomu (plus katalog główny, jeśli ma pliki).</param>
+/// <param name="FoldersCompleted">Foldery przetworzone w całości.</param>
+/// <param name="StopReason">Powód przerwania; null, gdy wszystkie foldery przetworzono.</param>
 public sealed record CopySummary(
-    int Total,
+    int FoldersTotal,
+    int FoldersCompleted,
     int Copied,
     int Skipped,
     int SkippedSizeMismatch,
     int Failed,
-    int NotProcessed,
     long BytesCopied,
     TimeSpan Duration,
     string? StopReason,
@@ -57,9 +59,14 @@ public sealed record CopySummary(
 /// <summary>Powiadomienia o przebiegu kopiowania (konsola, później Windows Forms).</summary>
 public interface ICopyObserver
 {
-    void FolderScanned(string path, int filesSoFar);
+    /// <summary>Odczytano listę folderów najwyższego poziomu.</summary>
+    void FoldersFound(int folderCount);
 
-    void QueueBuilt(int fileCount, ulong totalBytes);
+    /// <summary>Rozpoczęto folder; za chwilę odczyt listy jego plików.</summary>
+    void FolderStarted(int folderIndex, int folderCount, string folderName);
+
+    /// <summary>Odczytano listę plików folderu; zaraz zacznie się kopiowanie.</summary>
+    void FolderListed(int fileCount, ulong totalBytes);
 
     void FileStarted(int index, int total, CopyQueueItem item);
 
@@ -67,5 +74,7 @@ public interface ICopyObserver
 
     void AttemptFailed(CopyQueueItem item, int attempt, int maxAttempts, string error);
 
+    /// <param name="index">Pozycja pliku w bieżącym folderze.</param>
+    /// <param name="total">Liczba plików w bieżącym folderze.</param>
     void FileFinished(int index, int total, CopyItemResult result);
 }

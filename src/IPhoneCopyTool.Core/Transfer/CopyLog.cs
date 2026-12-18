@@ -45,12 +45,11 @@ internal sealed class CopyLog : IDisposable
     {
         _report.WriteLine();
         _report.WriteLine($"Zakończono {DateTime.Now:yyyy-MM-dd HH:mm:ss} po {summary.Duration:hh\\:mm\\:ss}");
-        _report.WriteLine($"Plików w kolejce:            {summary.Total}");
+        _report.WriteLine($"Folderów ukończonych:        {summary.FoldersCompleted}/{summary.FoldersTotal}");
         _report.WriteLine($"Skopiowanych:                {summary.Copied} ({summary.BytesCopied:N0} B)");
         _report.WriteLine($"Pominiętych (istniały):      {summary.Skipped}");
         _report.WriteLine($"Pominiętych, inny rozmiar:   {summary.SkippedSizeMismatch}");
         _report.WriteLine($"Błędów:                      {summary.Failed}");
-        _report.WriteLine($"Nieprzetworzonych:           {summary.NotProcessed}");
         if (summary.StopReason is not null)
         {
             _report.WriteLine($"PRZERWANO: {summary.StopReason}");
