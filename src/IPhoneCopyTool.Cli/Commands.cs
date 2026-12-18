@@ -225,7 +225,7 @@ internal static class Commands
             return 3;
         }
 
-        return summary.Failed > 0 || summary.SkippedSizeMismatch > 0 ? 2 : 0;
+        return summary.Failed > 0 || summary.SkippedSizeMismatch > 0 || summary.FoldersFailed > 0 ? 2 : 0;
     }
 
     public static string HintFor(int hresult) => (uint)hresult switch

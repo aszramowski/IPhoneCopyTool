@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using IPhoneCopyTool.Core.Wpd;
 
 namespace IPhoneCopyTool.Core.Transfer;
@@ -22,6 +23,9 @@ public sealed class DeviceCopier
 {
     private readonly VerifiedFileReader _reader = new();
 
+    /// <summary>SHA-256 ostatnio skopiowanego pliku – do wykrywania nieaktualnych danych z urządzenia.</summary>
+    private string? _lastCopiedSha256;
+
     public CopySummary Run(WpdDevice device, WpdObject storage, CopyOptions options, ICopyObserver observer,
         CancellationToken cancellationToken)
     {
@@ -34,7 +38,9 @@ public sealed class DeviceCopier
         long bytesCopied = 0;
         var foldersTotal = 0;
         var foldersCompleted = 0;
+        var foldersFailed = 0;
         string? stopReason = null;
+        _lastCopiedSha256 = null;
 
         try
         {
@@ -49,7 +55,20 @@ public sealed class DeviceCopier
                 var unit = units[folderIndex];
                 observer.FolderStarted(folderIndex, foldersTotal, unit.Name);
 
-                var items = unit.ListFiles();
+                var items = ListWithRetries(device, storage, unit, options, observer, log, cancellationToken,
+                    out var listingLostConnection);
+                if (listingLostConnection)
+                {
+                    stopReason = "Utracono połączenie z iPhone'em.";
+                    break;
+                }
+
+                if (items is null)
+                {
+                    foldersFailed++;
+                    continue;
+                }
+
                 var folderBytes = items.Aggregate(0UL, (sum, i) => sum + (i.File.Size ?? 0));
                 observer.FolderListed(items.Count, folderBytes);
                 log.Line($"Folder {folderIndex + 1}/{foldersTotal} {unit.Name}: {items.Count} plików, {folderBytes:N0} B");
@@ -106,10 +125,15 @@ public sealed class DeviceCopier
         {
             stopReason = "Przerwane przez użytkownika.";
         }
+        catch (COMException ex)
+        {
+            stopReason = $"Błąd WPD: {VerifiedFileReader.DescribeError(ex)}";
+        }
 
         var summary = new CopySummary(
             foldersTotal,
             foldersCompleted,
+            foldersFailed,
             counts.GetValueOrDefault(CopyItemOutcome.Copied),
             counts.GetValueOrDefault(CopyItemOutcome.Skipped),
             counts.GetValueOrDefault(CopyItemOutcome.SkippedSizeMismatch),
@@ -186,6 +210,45 @@ public sealed class DeviceCopier
 
     private sealed record FolderUnit(string Name, Func<List<CopyQueueItem>> ListFiles);
 
+    /// <summary>
+    /// Odczyt listy plików folderu z ponawianiem. Null – nie udało się (folder zostaje pominięty
+    /// w tym uruchomieniu i trafia do raportu).
+    /// </summary>
+    private static List<CopyQueueItem>? ListWithRetries(WpdDevice device, WpdObject storage, FolderUnit unit,
+        CopyOptions options, ICopyObserver observer, CopyLog log, CancellationToken cancellationToken,
+        out bool lostConnection)
+    {
+        lostConnection = false;
+        for (var attempt = 1; attempt <= options.MaxAttempts; attempt++)
+        {
+            try
+            {
+                return unit.ListFiles();
+            }
+            catch (COMException ex)
+            {
+                var error = VerifiedFileReader.DescribeError(ex);
+                observer.FolderListFailed(attempt, options.MaxAttempts, error);
+                log.Line($"lista folderu, próba {attempt}/{options.MaxAttempts} nieudana  {unit.Name}: {error}");
+
+                if (!device.IsReachable(storage.ObjectId))
+                {
+                    lostConnection = true;
+                    return null;
+                }
+
+                if (attempt < options.MaxAttempts)
+                {
+                    cancellationToken.WaitHandle.WaitOne(options.EffectiveRetryDelay);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+            }
+        }
+
+        log.Line($"BŁĄD FOLDERU  {unit.Name}: nie udało się odczytać listy plików – folder pominięty w tym uruchomieniu.");
+        return null;
+    }
+
     private CopyItemResult CopyWithRetries(WpdDevice device, WpdObject storage, CopyQueueItem item, string finalPath,
         string tempDirectory, CopyOptions options, ICopyObserver observer, CopyLog log,
         CancellationToken cancellationToken, out bool lostConnection)
@@ -199,18 +262,31 @@ public sealed class DeviceCopier
 
         var progress = new Progress(observer);
         string? lastError = null;
+        var sameAsPreviousSeen = false;
         for (var attempt = 1; attempt <= options.MaxAttempts; attempt++)
         {
+            // Po jednym odrzuceniu z powodu identycznego SHA-256 kolejna próba już tego nie sprawdza:
+            // jeśli ponowny odczyt da ten sam wynik, to prawdziwy duplikat (np. ten sam film zapisany dwa razy).
             var read = _reader.Read(device, item.File, finalPath, tempDirectory, progress,
-                options.EffectiveStallTimeout, cancellationToken);
+                options.EffectiveStallTimeout, cancellationToken,
+                rejectIfSha256: sameAsPreviousSeen ? null : _lastCopiedSha256);
 
             switch (read.Status)
             {
                 case VerifiedReadStatus.Verified:
+                    if (sameAsPreviousSeen && string.Equals(read.Sha256, _lastCopiedSha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        log.Line($"UWAGA  {item.RelativePath}: treść identyczna z poprzednim plikiem, potwierdzona ponownym odczytem – zapisano jako duplikat.");
+                    }
+
+                    _lastCopiedSha256 = read.Sha256;
                     log.Verified(item.RelativePath, read.BytesRead, read.Sha256!);
                     return new CopyItemResult(item, CopyItemOutcome.Copied, attempt, null);
                 case VerifiedReadStatus.DestinationExists:
                     return new CopyItemResult(item, CopyItemOutcome.Skipped, attempt, null);
+                case VerifiedReadStatus.SameAsPrevious:
+                    sameAsPreviousSeen = true;
+                    break;
             }
 
             lastError = read.Error;

@@ -43,10 +43,12 @@ public sealed record CopyItemResult(CopyQueueItem Item, CopyItemOutcome Outcome,
 
 /// <param name="FoldersTotal">Liczba folderów najwyższego poziomu (plus katalog główny, jeśli ma pliki).</param>
 /// <param name="FoldersCompleted">Foldery przetworzone w całości.</param>
+/// <param name="FoldersFailed">Foldery, których listy plików nie udało się odczytać – pominięte w tym uruchomieniu.</param>
 /// <param name="StopReason">Powód przerwania; null, gdy wszystkie foldery przetworzono.</param>
 public sealed record CopySummary(
     int FoldersTotal,
     int FoldersCompleted,
+    int FoldersFailed,
     int Copied,
     int Skipped,
     int SkippedSizeMismatch,
@@ -67,6 +69,9 @@ public interface ICopyObserver
 
     /// <summary>Odczytano listę plików folderu; zaraz zacznie się kopiowanie.</summary>
     void FolderListed(int fileCount, ulong totalBytes);
+
+    /// <summary>Nieudana próba odczytu listy plików folderu.</summary>
+    void FolderListFailed(int attempt, int maxAttempts, string error);
 
     void FileStarted(int index, int total, CopyQueueItem item);
 

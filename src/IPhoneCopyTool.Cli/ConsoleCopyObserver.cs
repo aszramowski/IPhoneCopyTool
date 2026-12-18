@@ -29,6 +29,21 @@ internal sealed class ConsoleCopyObserver : ICopyObserver
         Console.Write($"Folder {_folderLabel}: {folderName} – odczyt listy plików...");
     }
 
+    public void FolderListFailed(int attempt, int maxAttempts, string error)
+    {
+        Console.WriteLine();
+        Console.Write($"  odczyt listy, próba {attempt}/{maxAttempts} nieudana: {error}");
+        if (attempt < maxAttempts)
+        {
+            Console.Write(" – ponawiam...");
+        }
+        else
+        {
+            Console.WriteLine();
+            Console.Write("  FOLDER POMINIĘTY w tym uruchomieniu (zapisano w raporcie).");
+        }
+    }
+
     public void FolderListed(int fileCount, ulong totalBytes)
     {
         Console.WriteLine($" {fileCount:N0} plików, {totalBytes / 1024.0 / 1024:0.0} MB");
@@ -100,6 +115,7 @@ internal sealed class ConsoleCopyObserver : ICopyObserver
         Console.WriteLine();
         Console.WriteLine($"Czas:                        {s.Duration:hh\\:mm\\:ss}");
         Console.WriteLine($"Folderów ukończonych:        {s.FoldersCompleted}/{s.FoldersTotal}");
+        Console.WriteLine($"Folderów z błędem listy:     {s.FoldersFailed}");
         Console.WriteLine($"Skopiowanych:                {s.Copied:N0} ({s.BytesCopied / 1024.0 / 1024:0.0} MB)");
         Console.WriteLine($"Pominiętych (istniały):      {s.Skipped:N0}");
         Console.WriteLine($"Pominiętych, inny rozmiar:   {s.SkippedSizeMismatch:N0}");

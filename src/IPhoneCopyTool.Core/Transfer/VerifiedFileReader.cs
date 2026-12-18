@@ -28,8 +28,14 @@ public sealed class VerifiedFileReader
     /// <param name="finalPath">Pełna ścieżka pliku docelowego.</param>
     /// <param name="tempDirectory">Katalog na pliki .partial (najlepiej na tym samym dysku co cel).</param>
     /// <param name="stallTimeout">Limit czasu bez nowych danych z urządzenia; null – bez limitu.</param>
+    /// <param name="rejectIfSha256">
+    /// SHA-256 (hex) poprzednio skopiowanego pliku. Jeśli nowa kopia ma identyczny skrót, nie jest
+    /// przenoszona do celu, a wynik to <see cref="VerifiedReadStatus.SameAsPrevious"/> – sterownik
+    /// iPhone'a potrafi zwrócić dane poprzedniego pliku zamiast bieżącego.
+    /// </param>
     public VerifiedReadResult Read(WpdDevice device, WpdObject file, string finalPath, string tempDirectory,
-        IProgress<long>? progress, TimeSpan? stallTimeout, CancellationToken cancellationToken)
+        IProgress<long>? progress, TimeSpan? stallTimeout, CancellationToken cancellationToken,
+        string? rejectIfSha256 = null)
     {
         var stopwatch = Stopwatch.StartNew();
 
@@ -94,6 +100,14 @@ public sealed class VerifiedFileReader
                 return Fail("SHA-256 pliku na dysku różni się od SHA-256 danych odczytanych z urządzenia.");
             }
 
+            var sha256 = Convert.ToHexString(diskHash);
+            if (rejectIfSha256 is not null && string.Equals(sha256, rejectIfSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                DeleteTemp(tempPath);
+                return Result(VerifiedReadStatus.SameAsPrevious, bytesRead, null,
+                    "Dane identyczne (SHA-256) z poprzednio skopiowanym plikiem – możliwe nieaktualne dane z urządzenia.");
+            }
+
             Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
             if (replaceEmpty && File.Exists(finalPath) && new FileInfo(finalPath).Length == 0)
             {
@@ -104,7 +118,7 @@ public sealed class VerifiedFileReader
                 File.Move(tempPath, finalPath, overwrite: false);
             }
 
-            return Result(VerifiedReadStatus.Verified, bytesRead, Convert.ToHexString(diskHash), null);
+            return Result(VerifiedReadStatus.Verified, bytesRead, sha256, null);
         }
         catch (OperationCanceledException)
         {
