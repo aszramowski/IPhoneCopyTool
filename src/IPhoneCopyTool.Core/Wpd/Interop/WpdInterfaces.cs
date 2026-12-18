@@ -17,7 +17,10 @@ namespace IPhoneCopyTool.Core.Wpd.Interop;
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IPortableDeviceManager
 {
-    void GetDevices([In, Out] IntPtr[]? pnpDeviceIds, ref uint count);
+    // LPArray jest konieczne: bez niego tablica w interfejsie COM jest domyślnie przekazywana
+    // jako SAFEARRAY, a natywna metoda oczekuje LPWSTR* – kończy się to uszkodzeniem pamięci
+    // (ExecutionEngineException).
+    void GetDevices([In, Out, MarshalAs(UnmanagedType.LPArray)] IntPtr[]? pnpDeviceIds, ref uint count);
     void RefreshDeviceList();
     void GetDeviceFriendlyName([MarshalAs(UnmanagedType.LPWStr)] string pnpDeviceId, IntPtr buffer, ref uint length);
     void GetDeviceDescription([MarshalAs(UnmanagedType.LPWStr)] string pnpDeviceId, IntPtr buffer, ref uint length);
@@ -55,7 +58,7 @@ internal interface IEnumPortableDeviceObjectIDs
 {
     /// <summary>Zwraca S_OK (0) lub S_FALSE (1), gdy pobrano mniej obiektów niż żądano.</summary>
     [PreserveSig]
-    int Next(uint count, [Out] IntPtr[] objectIds, out uint fetched);
+    int Next(uint count, [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] IntPtr[] objectIds, out uint fetched);
 }
 
 [ComImport]
