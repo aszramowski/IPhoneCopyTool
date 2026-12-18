@@ -1,0 +1,24 @@
+{
+  "profiles": {
+    "detect": {
+      "commandName": "Project",
+      "commandLineArgs": "detect"
+    },
+    "list (Internal Storage)": {
+      "commandName": "Project",
+      "commandLineArgs": "list"
+    },
+    "list (folder)": {
+      "commandName": "Project",
+      "commandLineArgs": "list 202602__"
+    },
+    "test-read (pierwszy JPG i MOV)": {
+      "commandName": "Project",
+      "commandLineArgs": "test-read"
+    },
+    "test-read (wskazany plik)": {
+      "commandName": "Project",
+      "commandLineArgs": "test-read FOLDER/PLIK.MOV"
+    }
+  }
+}
