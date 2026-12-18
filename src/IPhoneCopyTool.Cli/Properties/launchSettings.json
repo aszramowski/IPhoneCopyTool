@@ -16,6 +16,10 @@
       "commandName": "Project",
       "commandLineArgs": "list 202602__"
     },
+    "copy-all": {
+      "commandName": "Project",
+      "commandLineArgs": "copy-all --out D:\\Kopia_iPhone"
+    },
     "test-read (pierwszy JPG i MOV)": {
       "commandName": "Project",
       "commandLineArgs": "test-read"

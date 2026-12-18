@@ -7,25 +7,41 @@ namespace IPhoneCopyTool.Core.Transfer;
 
 /// <summary>
 /// Kopiuje jeden plik z urządzenia i potwierdza poprawność, zanim uzna go za skopiowany:
-/// 1. zapis do pliku tymczasowego w _TRANSFER_TEMP,
+/// 1. zapis do pliku tymczasowego w katalogu tymczasowym,
 /// 2. porównanie liczby odczytanych bajtów i długości pliku z rozmiarem źródłowym,
 /// 3. porównanie SHA-256 danych ze strumienia z SHA-256 pliku odczytanego z dysku,
-/// 4. przeniesienie do lokalizacji docelowej (bez nadpisywania istniejących plików).
+/// 4. przeniesienie do lokalizacji docelowej.
+/// Istniejący plik docelowy o niezerowym rozmiarze nigdy nie jest nadpisywany; pusty (0 B) jest
+/// zastępowany nową, zweryfikowaną kopią.
 /// </summary>
 public sealed class VerifiedFileReader
 {
     public const string TempDirectoryName = "_TRANSFER_TEMP";
     private const string TempExtension = ".partial";
 
+    /// <summary>Kopiuje plik do <paramref name="destinationDirectory"/> pod jego własną nazwą.</summary>
     public VerifiedReadResult Read(WpdDevice device, WpdObject file, string destinationDirectory,
-        IProgress<long>? progress, CancellationToken cancellationToken)
+        IProgress<long>? progress, CancellationToken cancellationToken) =>
+        Read(device, file, Path.Combine(destinationDirectory, file.Name),
+            Path.Combine(destinationDirectory, TempDirectoryName), progress, null, cancellationToken);
+
+    /// <param name="finalPath">Pełna ścieżka pliku docelowego.</param>
+    /// <param name="tempDirectory">Katalog na pliki .partial (najlepiej na tym samym dysku co cel).</param>
+    /// <param name="stallTimeout">Limit czasu bez nowych danych z urządzenia; null – bez limitu.</param>
+    public VerifiedReadResult Read(WpdDevice device, WpdObject file, string finalPath, string tempDirectory,
+        IProgress<long>? progress, TimeSpan? stallTimeout, CancellationToken cancellationToken)
     {
         var stopwatch = Stopwatch.StartNew();
-        var finalPath = Path.Combine(destinationDirectory, file.Name);
 
+        var replaceEmpty = false;
         if (File.Exists(finalPath))
         {
-            return Result(VerifiedReadStatus.DestinationExists, 0, null, null);
+            if (new FileInfo(finalPath).Length > 0)
+            {
+                return Result(VerifiedReadStatus.DestinationExists, 0, null, null);
+            }
+
+            replaceEmpty = true;
         }
 
         if (file.Size is null)
@@ -34,9 +50,8 @@ public sealed class VerifiedFileReader
                 "Urządzenie nie podało rozmiaru pliku – nie da się zweryfikować kopii.");
         }
 
-        var tempDirectory = Path.Combine(destinationDirectory, TempDirectoryName);
         Directory.CreateDirectory(tempDirectory);
-        var tempPath = Path.Combine(tempDirectory, file.Name + TempExtension);
+        var tempPath = Path.Combine(tempDirectory, Path.GetFileName(finalPath) + TempExtension);
 
         long bytesRead = 0;
         try
@@ -47,7 +62,7 @@ public sealed class VerifiedFileReader
             {
                 using (var hashingStream = new CryptoStream(fileStream, sha, CryptoStreamMode.Write, leaveOpen: true))
                 {
-                    bytesRead = device.ReadContent(file.ObjectId, hashingStream, progress, cancellationToken);
+                    bytesRead = device.ReadContent(file.ObjectId, hashingStream, progress, cancellationToken, stallTimeout);
                     hashingStream.FlushFinalBlock();
                     // Odczyt przed Dispose strumienia – CryptoStream może zwolnić transformację.
                     streamHash = sha.Hash!;
@@ -79,7 +94,16 @@ public sealed class VerifiedFileReader
                 return Fail("SHA-256 pliku na dysku różni się od SHA-256 danych odczytanych z urządzenia.");
             }
 
-            File.Move(tempPath, finalPath, overwrite: false);
+            Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
+            if (replaceEmpty && File.Exists(finalPath) && new FileInfo(finalPath).Length == 0)
+            {
+                File.Move(tempPath, finalPath, overwrite: true);
+            }
+            else
+            {
+                File.Move(tempPath, finalPath, overwrite: false);
+            }
+
             return Result(VerifiedReadStatus.Verified, bytesRead, Convert.ToHexString(diskHash), null);
         }
         catch (OperationCanceledException)
@@ -87,7 +111,7 @@ public sealed class VerifiedFileReader
             DeleteTemp(tempPath);
             throw;
         }
-        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or TimeoutException)
         {
             return Fail(DescribeError(ex));
         }

@@ -61,5 +61,41 @@ public static class WpdTreeSearch
         return found;
     }
 
+    /// <summary>
+    /// Zwraca wszystkie pliki z drzewa (w głąb, foldery i pliki alfabetycznie) ze ścieżkami
+    /// względnymi wobec <paramref name="root"/>, rozdzielanymi znakiem '/'.
+    /// </summary>
+    /// <param name="folderScanned">Wywoływane po odczytaniu każdego folderu (ścieżka, liczba plików dotąd).</param>
+    public static List<(WpdObject File, string Path)> GetAllFiles(WpdDevice device, WpdObject root,
+        Action<string, int>? folderScanned, CancellationToken cancellationToken)
+    {
+        var files = new List<(WpdObject, string)>();
+        var stack = new Stack<(WpdObject Folder, string Path)>();
+        stack.Push((root, string.Empty));
+
+        while (stack.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (folder, path) = stack.Pop();
+            var children = device.GetChildren(folder.ObjectId)
+                .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            foreach (var child in children.Where(c => !c.IsContainer))
+            {
+                files.Add((child, Combine(path, child.Name)));
+            }
+
+            folderScanned?.Invoke(path.Length == 0 ? root.Name : path, files.Count);
+
+            foreach (var child in children.Where(c => c.IsContainer).Reverse())
+            {
+                stack.Push((child, Combine(path, child.Name)));
+            }
+        }
+
+        return files;
+    }
+
     private static string Combine(string path, string name) => path.Length == 0 ? name : path + "/" + name;
 }

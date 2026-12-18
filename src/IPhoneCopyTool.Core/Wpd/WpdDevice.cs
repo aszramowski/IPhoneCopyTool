@@ -218,22 +218,47 @@ public sealed class WpdDevice : IDisposable
     /// Kopiuje zawartość pliku (WPD_RESOURCE_DEFAULT przez IPortableDeviceResources::GetStream)
     /// do strumienia docelowego.
     /// </summary>
+    /// <param name="stallTimeout">
+    /// Jeśli przez tyle czasu nie przyjdzie żaden blok danych, transfer jest anulowany
+    /// (IPortableDevice::Cancel) i zgłaszany jest <see cref="TimeoutException"/>. Chroni przed
+    /// zawieszeniem na pojedynczym pliku. Null – bez limitu.
+    /// </param>
     /// <returns>Liczba bajtów faktycznie odczytanych z urządzenia.</returns>
-    public long ReadContent(string objectId, Stream destination, IProgress<long>? progress, CancellationToken cancellationToken)
+    public long ReadContent(string objectId, Stream destination, IProgress<long>? progress,
+        CancellationToken cancellationToken, TimeSpan? stallTimeout = null)
     {
         ThrowIfDisposed();
-        var resourceKey = WpdConstants.ResourceDefault;
-        uint optimalBufferSize = 0;
-        _resources.GetStream(objectId, ref resourceKey, WpdConstants.StgmRead, ref optimalBufferSize, out var stream);
+        long lastActivity = Environment.TickCount64;
+        var stalled = 0;
+        using var watchdog = stallTimeout is { } limit
+            ? new Timer(_ =>
+            {
+                if (Environment.TickCount64 - Interlocked.Read(ref lastActivity) > (long)limit.TotalMilliseconds
+                    && Interlocked.Exchange(ref stalled, 1) == 0)
+                {
+                    try { _device.Cancel(); } catch (COMException) { }
+                }
+            }, null, 1000, 1000)
+            : null;
 
+        IStream? stream = null;
         var bytesReadPointer = Marshal.AllocHGlobal(sizeof(int));
+        long total = 0;
         try
         {
+            var resourceKey = WpdConstants.ResourceDefault;
+            uint optimalBufferSize = 0;
+            _resources.GetStream(objectId, ref resourceKey, WpdConstants.StgmRead, ref optimalBufferSize, out stream);
+
             var buffer = new byte[Math.Max((int)optimalBufferSize, MinimumReadBufferSize)];
-            long total = 0;
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (Volatile.Read(ref stalled) == 1)
+                {
+                    throw StallException(stallTimeout!.Value, total);
+                }
+
                 stream.Read(buffer, buffer.Length, bytesReadPointer);
                 var bytesRead = Marshal.ReadInt32(bytesReadPointer);
                 if (bytesRead <= 0)
@@ -241,17 +266,43 @@ public sealed class WpdDevice : IDisposable
                     return total;
                 }
 
+                Interlocked.Exchange(ref lastActivity, Environment.TickCount64);
                 destination.Write(buffer, 0, bytesRead);
                 total += bytesRead;
                 progress?.Report(total);
             }
         }
+        catch (COMException) when (Volatile.Read(ref stalled) == 1)
+        {
+            throw StallException(stallTimeout!.Value, total);
+        }
         finally
         {
             Marshal.FreeHGlobal(bytesReadPointer);
-            ComHelper.Release((IStream)stream);
+            ComHelper.Release(stream);
         }
     }
+
+    /// <summary>
+    /// Sprawdza, czy urządzenie nadal odpowiada, wyliczając zawartość magazynu.
+    /// False oznacza utratę połączenia (odłączony kabel, zablokowany telefon itp.).
+    /// </summary>
+    public bool IsReachable(string storageObjectId)
+    {
+        ThrowIfDisposed();
+        try
+        {
+            EnumerateChildIds(storageObjectId);
+            return true;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+    }
+
+    private static TimeoutException StallException(TimeSpan limit, long total) =>
+        new($"Brak danych z urządzenia przez {limit.TotalSeconds:0} s (odczytano {total} B) – transfer anulowany.");
 
     public void Dispose()
     {

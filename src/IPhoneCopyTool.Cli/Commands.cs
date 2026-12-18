@@ -24,6 +24,12 @@ internal static class Commands
                   Bez argumentu: foldery w Internal Storage.
                   Z argumentem (np. 202602__): pliki w tym folderze z rozmiarami.
 
+              IPhoneCopyTool.Cli copy-all --out <folder>
+                  Kopiuje całe Internal Storage z zachowaniem struktury folderów, plik po pliku,
+                  z weryfikacją rozmiaru i SHA-256 (do 3 prób na plik).
+                  Pliki istniejące o niezerowym rozmiarze są pomijane, puste (0 B) kopiowane ponownie.
+                  W folderze docelowym: manifest.txt i raport_RRRRMMDD_GGMMSS.txt.
+
               IPhoneCopyTool.Cli test-read [--out <katalog>] [ścieżka ...]
                   Kopiuje i weryfikuje pojedyncze pliki (rozmiar + SHA-256).
                   Bez ścieżek: pierwszy znaleziony .JPG i pierwszy .MOV.
@@ -175,6 +181,51 @@ internal static class Commands
         }
 
         return allVerified ? 0 : 2;
+    }
+
+    public static int CopyAll(string[] args, CancellationToken cancellationToken)
+    {
+        string? destination = null;
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--out" && i + 1 < args.Length)
+            {
+                destination = args[++i];
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(destination))
+        {
+            Console.Error.WriteLine("Podaj folder docelowy: copy-all --out <folder>");
+            return 1;
+        }
+
+        using var device = OpenIPhone();
+        if (device is null)
+        {
+            return 1;
+        }
+
+        var storage = WaitForStorage(device, cancellationToken);
+        if (storage is null)
+        {
+            return 1;
+        }
+
+        Console.WriteLine($"Folder docelowy: {Path.GetFullPath(destination)}");
+        Console.WriteLine("Pliki istniejące o niezerowym rozmiarze są pomijane. Ctrl+C przerywa; ponowne uruchomienie wznawia.");
+        Console.WriteLine();
+
+        var summary = new DeviceCopier().Run(device, storage, new CopyOptions(destination), new ConsoleCopyObserver(),
+            cancellationToken);
+        ConsoleCopyObserver.PrintSummary(summary);
+
+        if (summary.StopReason is not null)
+        {
+            return 3;
+        }
+
+        return summary.Failed > 0 || summary.SkippedSizeMismatch > 0 ? 2 : 0;
     }
 
     public static string HintFor(int hresult) => (uint)hresult switch
