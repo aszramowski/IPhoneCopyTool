@@ -4,6 +4,10 @@
       "commandName": "Project",
       "commandLineArgs": "detect"
     },
+    "diag": {
+      "commandName": "Project",
+      "commandLineArgs": "diag"
+    },
     "list (Internal Storage)": {
       "commandName": "Project",
       "commandLineArgs": "list"

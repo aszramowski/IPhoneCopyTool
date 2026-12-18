@@ -17,6 +17,9 @@ internal static class Commands
               IPhoneCopyTool.Cli detect
                   Lista urządzeń WPD; urządzenia Apple oznaczone [Apple].
 
+              IPhoneCopyTool.Cli diag
+                  Diagnostyka: każde wywołanie WPD osobno, w wariantach MTA/STA i READ/READ|WRITE.
+
               IPhoneCopyTool.Cli list [folder]
                   Bez argumentu: foldery w Internal Storage.
                   Z argumentem (np. 202602__): pliki w tym folderze z rozmiarami.

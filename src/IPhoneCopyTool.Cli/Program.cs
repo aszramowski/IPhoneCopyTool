@@ -25,6 +25,7 @@ try
     return args[0].ToLowerInvariant() switch
     {
         "detect" => Commands.Detect(),
+        "diag" => Diagnostics.Run(),
         "list" => Commands.List(args.Skip(1).FirstOrDefault(), cts.Token),
         "test-read" => Commands.TestRead(args.Skip(1).ToArray(), cts.Token),
         _ => Commands.PrintUsage(),

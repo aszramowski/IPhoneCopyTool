@@ -36,7 +36,27 @@ public sealed class WpdDevice : IDisposable
     /// <exception cref="COMException">
     /// 0x80070005 (E_ACCESSDENIED) zwykle oznacza zablokowanego iPhone'a albo brak zgody "Ufaj temu komputerowi".
     /// </exception>
-    public static WpdDevice OpenReadOnly(string deviceId)
+    public static WpdDevice OpenReadOnly(string deviceId) => Open(deviceId, WpdConstants.GenericRead);
+
+    /// <summary>
+    /// Tylko do diagnostyki: pozwala porównać zachowanie sterownika przy żądaniu READ i READ|WRITE.
+    /// Nawet z READ|WRITE program nie może niczego zmienić – interfejsy COM w tym projekcie
+    /// nie mają metod zapisu ani usuwania.
+    /// </summary>
+    public static WpdDevice OpenForDiagnostics(string deviceId, bool requestWriteAccess) =>
+        Open(deviceId, requestWriteAccess ? WpdConstants.GenericRead | WpdConstants.GenericWrite : WpdConstants.GenericRead);
+
+    /// <summary>Identyfikator obiektu głównego urządzenia (rodzic magazynów).</summary>
+    public const string RootObjectId = WpdConstants.DeviceObjectId;
+
+    /// <summary>Identyfikatory bezpośrednich dzieci obiektu, bez odczytu ich właściwości.</summary>
+    public IReadOnlyList<string> GetChildIds(string parentObjectId)
+    {
+        ThrowIfDisposed();
+        return EnumerateChildIds(parentObjectId);
+    }
+
+    private static WpdDevice Open(string deviceId, uint desiredAccess)
     {
         var clientInfo = ComHelper.Create<IPortableDeviceValues>(WpdConstants.ClsidPortableDeviceValues);
         var device = ComHelper.Create<IPortableDevice>(WpdConstants.ClsidPortableDeviceFtm);
@@ -56,7 +76,7 @@ public sealed class WpdDevice : IDisposable
             key = WpdConstants.ClientRevision;
             clientInfo.SetUnsignedIntegerValue(ref key, 0);
             key = WpdConstants.ClientDesiredAccess;
-            clientInfo.SetUnsignedIntegerValue(ref key, WpdConstants.GenericRead);
+            clientInfo.SetUnsignedIntegerValue(ref key, desiredAccess);
 
             device.Open(deviceId, clientInfo);
             opened = true;
@@ -234,7 +254,7 @@ public sealed class WpdDevice : IDisposable
         ComHelper.Release(_device);
     }
 
-    private IEnumerable<string> EnumerateChildIds(string parentObjectId)
+    private List<string> EnumerateChildIds(string parentObjectId)
     {
         _content.EnumObjects(0, parentObjectId, null, out var enumerator);
         try
