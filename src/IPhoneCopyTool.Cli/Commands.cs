@@ -178,7 +178,8 @@ internal static class Commands
     {
         0x80070005 => "Wskazówka: odblokuj iPhone'a i potwierdź „Ufaj temu komputerowi”, potem spróbuj ponownie.",
         0x8007048F or 0x8007001F => "Wskazówka: urządzenie zostało odłączone albo przestało odpowiadać.",
-        0x80070490 => "Wskazówka: obiekt nie istnieje (mógł zostać usunięty albo urządzenie odświeżyło zawartość).",
+        0x80042008 => "Wskazówka: iPhone odrzuca odczyt magazynu (MTP Invalid StorageID). Odblokuj go i nie pozwól mu się zablokować w trakcie pracy; jeśli nie pomoże – odłącz kabel, podłącz ponownie i potwierdź „Ufaj”.",
+        0x80070490 =>"Wskazówka: obiekt nie istnieje (mógł zostać usunięty albo urządzenie odświeżyło zawartość).",
         _ => string.Empty,
     };
 

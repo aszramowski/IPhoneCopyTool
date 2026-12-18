@@ -38,6 +38,7 @@ catch (OperationCanceledException)
 catch (COMException ex)
 {
     Console.Error.WriteLine($"Błąd WPD: {VerifiedFileReader.DescribeError(ex)}");
+    Console.Error.WriteLine($"Wywołanie: {ex.TargetSite?.DeclaringType?.Name}.{ex.TargetSite?.Name}");
     Console.Error.WriteLine(Commands.HintFor(ex.HResult));
     return 1;
 }

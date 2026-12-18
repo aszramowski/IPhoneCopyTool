@@ -132,6 +132,11 @@ public sealed class WpdDevice : IDisposable
     /// Czeka, aż urządzenie udostępni magazyn (Internal Storage). iPhone pokazuje go dopiero
     /// po odblokowaniu i zaakceptowaniu "Ufaj temu komputerowi", czasem z opóźnieniem.
     /// </summary>
+    /// <remarks>
+    /// Zablokowany iPhone potrafi pokazać magazyn, ale odrzucić odczyt jego zawartości kodem MTP
+    /// "Invalid StorageID" (0x80042008). Dlatego magazyn uznajemy za gotowy dopiero wtedy, gdy
+    /// udało się wyliczyć jego zawartość.
+    /// </remarks>
     /// <returns>Magazyn albo null, jeśli nie pojawił się w zadanym czasie.</returns>
     public WpdObject? WaitForStorage(TimeSpan timeout, TimeSpan pollInterval, Action<string>? log, CancellationToken cancellationToken)
     {
@@ -140,11 +145,20 @@ public sealed class WpdDevice : IDisposable
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var storages = GetChildren(WpdConstants.DeviceObjectId).Where(o => o.IsStorage).ToList();
-            if (storages.Count > 0)
+            try
             {
-                return storages.FirstOrDefault(s => s.Name.Equals("Internal Storage", StringComparison.OrdinalIgnoreCase))
-                       ?? storages[0];
+                var storages = GetChildren(WpdConstants.DeviceObjectId).Where(o => o.IsStorage).ToList();
+                if (storages.Count > 0)
+                {
+                    var storage = storages.FirstOrDefault(s => s.Name.Equals("Internal Storage", StringComparison.OrdinalIgnoreCase))
+                                  ?? storages[0];
+                    EnumerateChildIds(storage.ObjectId);
+                    return storage;
+                }
+            }
+            catch (COMException ex) when (ex.HResult == WpdConstants.HResultInvalidStorageId)
+            {
+                log?.Invoke("Magazyn odrzuca odczyt (Invalid StorageID, 0x80042008) – iPhone jest prawdopodobnie zablokowany.");
             }
 
             if (DateTime.UtcNow >= deadline)

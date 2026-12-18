@@ -13,6 +13,9 @@ internal static class WpdConstants
     public const string DeviceObjectId = "DEVICE";
 
     public const uint GenericRead = 0x80000000;
+
+    /// <summary>Kod odpowiedzi MTP 0x2008 "Invalid StorageID" przekazany przez WPD jako HRESULT.</summary>
+    public const int HResultInvalidStorageId = unchecked((int)0x80042008);
     public const uint StgmRead = 0x00000000;
 
     // WPD_CLIENT_INFORMATION_PROPERTIES_V1
